@@ -161,6 +161,15 @@ const form = reactive<ProjectFormData>(emptyForm())
 
 const rules = {
   projectName: [{ required: true, message: '请输入项目名称', trigger: 'blur' }],
+  // 2026-12-09（线上 PJ-20261209-0002 客户为空的复盘）：客户 / 销售经理 / 合同金额补必填，
+  // 与后端 create() 同口径。此前客户既无 prop 也无 rule，跳过就直接落 customer_id=0，
+  // 导致列表客户名空白、开票带不出购方六要素、看板客户维度缺一条。
+  customerName: [{ required: true, message: '请选择或输入客户名称', trigger: 'change' }],
+  salesManagerId: [{ required: true, message: '请选择销售经理', trigger: 'change' }],
+  contractAmount: [
+    { required: true, message: '请输入合同总金额', trigger: 'blur' },
+    { type: 'number', min: 0, message: '合同总金额不能为负', trigger: 'blur' },
+  ],
 }
 
 const userOptions = ref<UserOptionVO[]>([])
@@ -274,12 +283,31 @@ const onCustomerChange = (name: string) => {
 
 const handleSubmit = async () => {
   if (!formRef.value) return
-  await formRef.value.validate()
+  // 明细行前置校验（2026-12-09）：明细表用的是裸 el-input，不在 el-form-item 体系里，
+  // 校验器管不到；此前只能靠后端 IllegalArgumentException 打回，用户看到的是笼统报错。
+  const rows = form.items ?? []
+  for (let i = 0; i < rows.length; i += 1) {
+    const it = rows[i]
+    if (!it.itemName || !it.itemName.trim()) {
+      ElMessage.error(`第 ${i + 1} 行货物名称未填`)
+      return
+    }
+    if (it.quantity == null || it.quantity <= 0) {
+      ElMessage.error(`第 ${i + 1} 行合同数量必须大于 0`)
+      return
+    }
+    if (it.unitPrice == null || it.unitPrice <= 0) {
+      ElMessage.error(`第 ${i + 1} 行单价必须大于 0`)
+      return
+    }
+  }
   // 合同金额自动带入（虎哥 2026-10-24）：明细有值、但合同金额没填（空/0）时，
   // 自动取明细合计兜底，避免漏填被后端校验打回。用户已显式填过（>0）则尊重其输入。
+  // 2026-12-09：合同金额已设为必填，故「带入」必须先于 validate 执行，否则必填规则先报错。
   if ((form.contractAmount == null || form.contractAmount === 0) && itemsTotal() > 0) {
     form.contractAmount = Number(itemsTotal().toFixed(2))
   }
+  await formRef.value.validate()
   saving.value = true
   try {
     const { id, ...payload } = form
@@ -737,7 +765,7 @@ onMounted(() => {
              allow-create 手输的名称会被后端按名称 upsert 建档 —— 一期不做客户管理页面，
              这是唯一的新客户入口。selected 时同步把名称写回 form.customerName，
              后端虽有「以 id 为准」的最终裁定，前端这里显式同步一次更好排查。 -->
-        <el-form-item label="客户名称">
+        <el-form-item label="客户名称" prop="customerName">
           <el-select
             v-model="form.customerName"
             filterable
@@ -759,12 +787,12 @@ onMounted(() => {
             </el-option>
           </el-select>
         </el-form-item>
-        <el-form-item label="销售经理">
+        <el-form-item label="销售经理" prop="salesManagerId">
           <el-select v-model="form.salesManagerId" filterable placeholder="选择销售经理" style="width: 100%">
             <el-option v-for="u in userOptions" :key="u.id" :label="u.nickname" :value="u.id" />
           </el-select>
         </el-form-item>
-        <el-form-item label="合同金额">
+        <el-form-item label="合同金额" prop="contractAmount">
           <el-input-number v-model="form.contractAmount" :min="0" :precision="2" :step="1000"
                            class="amount-left" controls-position="right" style="width: 100%" />
         </el-form-item>
