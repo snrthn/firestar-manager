@@ -160,6 +160,15 @@ const canRedFlush = () =>
 
 const handleSubmit = async () => {
   if (!detail.value) return
+  try {
+    await ElMessageBox.confirm(
+      `确认提交发票单 ${detail.value.invoiceNo || detail.value.id} 进入审批流程？提交后状态为「审批中」，可在详情继续查看。`,
+      '提交审批',
+      { type: 'warning', confirmButtonText: '确认提交', cancelButtonText: '取消' },
+    )
+  } catch {
+    return
+  }
   acting.value = true
   try {
     await submitInvoice(detail.value.id)
