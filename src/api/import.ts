@@ -15,11 +15,13 @@ export function importKeys() {
 /**
  * 提交导入（上传即走）：内部先传原始文件再落批次，立即返回批次号。
  * @param parentBatchNo 修正重传时填原失败批次号
+ * @param force         同文件已成功导入过时的强制重导确认
  */
-export function submitImport(key: string, file: File, parentBatchNo?: string) {
+export function submitImport(key: string, file: File, parentBatchNo?: string, force = false) {
   const form = new FormData()
   form.append('file', file)
   if (parentBatchNo) form.append('parentBatchNo', parentBatchNo)
+  if (force) form.append('force', 'true')
   return request
     .post<ApiResult<ImportSubmitResult>>(`/import/${key}/submit`, form, {
       timeout: 60000,

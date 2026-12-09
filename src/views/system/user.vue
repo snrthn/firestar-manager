@@ -319,7 +319,7 @@ onMounted(() => {
       <el-table-column label="手机号" min-width="140">
         <template #default="{ row }">{{ row.phone || '—' }}</template>
       </el-table-column>
-      <el-table-column label="邮箱" min-width="180">
+      <el-table-column label="邮箱" tooltip min-width="200" show-overflow-tooltip>
         <template #default="{ row }">{{ row.email || '—' }}</template>
       </el-table-column>
       <el-table-column label="状态" width="90" align="center">

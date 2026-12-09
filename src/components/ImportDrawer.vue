@@ -109,7 +109,7 @@
           <el-table-column label="成功/失败" width="100">
             <template #default="{ row }">{{ row.successRows }}/{{ row.failRows }}</template>
           </el-table-column>
-          <el-table-column label="提交时间" min-width="150">
+          <el-table-column label="提交时间" min-width="170">
             <template #default="{ row }">{{ formatDateTime(row.createdAt) }}</template>
           </el-table-column>
           <el-table-column label="操作" width="220" fixed="right">
@@ -167,6 +167,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { Upload, Refresh, Download } from '@element-plus/icons-vue'
 import ElMessage from 'element-plus/es/components/message/index.mjs'
+import ElMessageBox from 'element-plus/es/components/message-box/index.mjs'
 import {
   importKeys, submitImport, importHistory, archiveImport,
   downloadTemplate, downloadErrors,
@@ -180,6 +181,8 @@ const props = defineProps<{
   /** 固定导入类型（如客户档案抽屉内只导 customer） */
   fixedKey?: string
   fixedName?: string
+  /** 打开时落在哪个 Tab：通知「查看详情」跳来时传 history，默认 create */
+  initialTab?: 'create' | 'history'
 }>()
 const emit = defineEmits<{
   (e: 'update:visible', v: boolean): void
@@ -225,6 +228,13 @@ const reportTitle = computed(() => (reportDiff.value ? '对账差异' : '批次�
 const pagedHistory = computed(() => {
   const start = (historyPage.value - 1) * historyPageSize.value
   return history.value.slice(start, start + historyPageSize.value)
+})
+
+// 打开瞬间按入口设定初始 Tab（通知跳转传 history → 直接落「导入历史」），
+// 关闭后复位 create，避免下次手动点「导入」按钮还停在历史页。
+watch(() => props.visible, (v) => {
+  if (v) activeTab.value = props.initialTab ?? 'create'
+  else activeTab.value = 'create'
 })
 
 function onOpened() {
@@ -281,9 +291,32 @@ async function onFileChange(file: any) {
 
 async function onSubmit() {
   if (!effectiveKey.value || !selectedFile.value) return
+  const file = selectedFile.value
+  const parent = parentBatchNo.value || undefined
+  // 后端 409 +「确认重导」= 该文件已成功导入过，二次确认后才带 force=true 重提
+  try {
+    await doSubmit(file, parent, false)
+  } catch (e: any) {
+    const msg = e?.message || ''
+    if (msg.includes('确认重导')) {
+      try {
+        await ElMessageBox.confirm(`${msg}。重复导入可能导致期初账目翻倍，确认继续？`, '强制重导确认', {
+          type: 'warning', confirmButtonText: '确认重导', cancelButtonText: '取消',
+        })
+        await doSubmit(file, parent, true)
+      } catch (inner: any) {
+        if (inner !== 'cancel' && inner !== 'close') ElMessage.error(inner?.message || '重导失败')
+      }
+    } else {
+      ElMessage.error(msg || '提交失败')
+    }
+  }
+}
+
+async function doSubmit(file: File, parent: string | undefined, force: boolean) {
   submitting.value = true
   try {
-    const res = await submitImport(effectiveKey.value, selectedFile.value, parentBatchNo.value || undefined)
+    const res = await submitImport(effectiveKey.value!, file, parent, force)
     ElMessage.success(`已提交后台，批次号 #${res.batchNo}，可安全切走页面`)
     selectedFile.value = null
     fileHint.value = ''
@@ -292,8 +325,6 @@ async function onSubmit() {
     await loadHistory()
     startPolling()
     emit('imported')
-  } catch (e: any) {
-    ElMessage.error(e?.message || '提交失败')
   } finally {
     submitting.value = false
   }

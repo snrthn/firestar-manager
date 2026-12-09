@@ -149,6 +149,7 @@
       v-model:visible="importVisible"
       :fixed-key="importKey"
       :fixed-name="importName"
+      :initial-tab="fromNotify ? 'history' : 'create'"
       @imported="onImported"
     />
   </el-drawer>
@@ -162,7 +163,12 @@ import { customerList, saveCustomer, type CustomerVO } from '@/api/customer'
 import { goodsList, saveGoods, type GoodsVO } from '@/api/goods'
 import ImportDrawer from './ImportDrawer.vue'
 
-const props = defineProps<{ visible: boolean; initialTab?: 'customer' | 'goods' }>()
+const props = defineProps<{
+  visible: boolean
+  initialTab?: 'customer' | 'goods'
+  /** 通知跳转：自动打开内嵌导入抽屉的历史 Tab */
+  fromNotify?: boolean
+}>()
 const emit = defineEmits<{
   (e: 'update:visible', v: boolean): void
   (e: 'changed'): void
@@ -171,7 +177,14 @@ const emit = defineEmits<{
 const activeTab = ref<'customer' | 'goods'>('customer')
 // 每次抽屉从关闭→打开，按入口按钮同步初始 Tab（点货物档案就落在货物页）
 watch(() => props.visible, (v) => {
-  if (v) activeTab.value = props.initialTab ?? 'customer'
+  if (v) {
+    activeTab.value = props.initialTab ?? 'customer'
+    // 通知「查看详情」：自动打开对应 Tab 的内嵌导入抽屉，落历史页
+    if (props.fromNotify) {
+      const key = activeTab.value
+      openImport(key, key === 'customer' ? '客户档案' : '货物档案')
+    }
+  }
 })
 
 // 客户

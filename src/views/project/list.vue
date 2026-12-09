@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
-import { useRoute } from 'vue-router'
+import { onMounted, reactive, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import EmptyState from '@/components/EmptyState.vue'
 import type { FormInstance } from 'element-plus'
 import { Delete, Plus, Refresh, Search, Download, Upload } from '@element-plus/icons-vue'
@@ -237,12 +237,18 @@ const ensureGoodsOptions = async () => {
 
 // 主数据档案抽屉（V218）：客户/货物管理 + 导入入口挂在项目页，不新增菜单。
 const masterDataVisible = ref(false)
+/** 通知「查看详情」跳来（?importDrawer=customer/goods）：打开主数据抽屉后让内嵌导入抽屉落历史 Tab */
+const masterDataFromNotify = ref(false)
 /** 打开主数据抽屉时指定初始 Tab（点哪个按钮就落在哪个 Tab） */
 const masterDataTab = ref<'customer' | 'goods'>('customer')
 function openMasterData(tab: 'customer' | 'goods') {
   masterDataTab.value = tab
   masterDataVisible.value = true
 }
+// 抽屉关闭后复位「通知来源」标志，避免下次手动点客户档案按钮又自动弹导入抽屉
+watch(masterDataVisible, (v) => {
+  if (!v) masterDataFromNotify.value = false
+})
 const onMasterDataChanged = async () => {
   // 清下拉缓存并强制重拉，让新导入/新建的客户货物在立项下拉里立刻可见
   customerOpts.value = []
@@ -485,6 +491,7 @@ const { label: contractStatusLabel, style: contractStatusStyle } = useDictLabels
 // 查询区「销售经理」下拉需要用户选项，进页面就拉一次（开窗时的懒加载 ensureUserOptions
 // 只服务表单，查询区不等开窗）；列表与下拉并行加载，不串行阻塞。
 const route = useRoute()
+const router = useRouter()
 
 onMounted(() => {
   ensureUserOptions()
@@ -494,6 +501,16 @@ onMounted(() => {
   const editId = route.query.edit
   if (editId && !Number.isNaN(Number(editId))) {
     openEdit({ id: Number(editId) } as ProjectVO)
+  }
+  // 导入完成通知「查看详情」跳 /project?importDrawer=customer|goods（2026-12-09）：
+  // 客户/货物无独立页面，入口挂在本页主数据抽屉 → 直接打开对应 Tab + 内嵌导入抽屉的历史页
+  const drawerKey = route.query.importDrawer
+  if (drawerKey === 'customer' || drawerKey === 'goods') {
+    masterDataFromNotify.value = true
+    openMasterData(drawerKey)
+    const q = { ...route.query }
+    delete q.importDrawer
+    router.replace({ path: route.path, query: q })
   }
 })
 </script>
@@ -844,6 +861,7 @@ onMounted(() => {
   <MasterDataDrawer
     v-model:visible="masterDataVisible"
     :initial-tab="masterDataTab"
+    :from-notify="masterDataFromNotify"
     @changed="onMasterDataChanged"
   />
 </template>
