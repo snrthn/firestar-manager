@@ -24,6 +24,10 @@ import { formatDateTime } from '@/utils/datetime'
 import ChangeDialog from './ChangeDialog.vue'
 import { listChangesByProject } from '@/api/change'
 import type { ChangeVO } from '@/types/change'
+// 业财钩稽下钻（挑刺场景：四个数一键点回构成单据）：抽屉自持取数与详情弹窗，父级只负责开关
+import LedgerDrilldownDrawer from './LedgerDrilldownDrawer.vue'
+import type { LedgerMetric } from './LedgerDrilldownDrawer.vue'
+import { differencePool } from '@/api/writeoff'
 
 // 立项详情弹窗（2026-10-23 虎哥：业务操作收进详情，列表操作列只留「编辑 + 详情」）。
 //
@@ -106,6 +110,12 @@ const netShipment = computed(() => {
   if (!d) return 0
   return (Number(d.shippedAmount) || 0) - (Number(d.returnedAmount) || 0)
 })
+// 剩余待发 = 合同金额 - 净发货（钩稽口径，退货回补后为负说明超发）
+const remainingToShip = computed(() => {
+  const d = detail.value
+  if (!d) return 0
+  return (Number(d.contractAmount) || 0) - netShipment.value
+})
 const uninvoicedBalance = computed(() => {
   const d = detail.value
   if (!d) return 0
@@ -119,6 +129,29 @@ const unreceivedBalance = computed(() => {
 // 红字行的「未收余额为负」即超收（已收 > 有效应收），与上方合同额超收标记同源互补
 const isUnreceivedNegative = computed(() => unreceivedBalance.value < 0)
 
+// ===== 业财钩稽下钻：四个数点回构成单据（零后端改动） =====
+// 已收未核销 = 差异池里本项目「未核销收款单」的未核销余额之和（收款已到账但未匹配应收单）
+const unmatchedReceiptAmount = ref(0)
+const loadUnmatchedReceipt = async (id: number) => {
+  try {
+    const pools = await differencePool(id)
+    const pool = pools.find((p) => p.projectId === id) || pools[0]
+    unmatchedReceiptAmount.value = (pool?.receipts || []).reduce(
+      (sum, r) => sum + (Number(r.unmatchedAmount) || 0),
+      0,
+    )
+  } catch {
+    unmatchedReceiptAmount.value = 0
+  }
+}
+
+const drillVisible = ref(false)
+const drillMetric = ref<LedgerMetric | null>(null)
+const openDrill = (metric: LedgerMetric) => {
+  drillMetric.value = metric
+  drillVisible.value = true
+}
+
 const { label: statusLabel, style: statusStyle } = useDictLabels('approval_status')
 const { label: contractStatusLabel } = useDictLabels('project_contract_status')
 
@@ -128,7 +161,7 @@ const load = async (id: number) => {
     const [d, tl] = await Promise.all([projectDetail(id), projectTimeline(id)])
     detail.value = d
     timeline.value = tl
-    await Promise.all([loadContractFiles(d), loadChanges(id)])
+    await Promise.all([loadContractFiles(d), loadChanges(id), loadUnmatchedReceipt(id)])
   } catch (e) {
     ElMessage.error((e as Error).message)
     detail.value = null
@@ -319,6 +352,10 @@ const itemsTotal = computed(() =>
           <div class="fin-cell value">{{ formatAmount(detail.shippedAmount) }}</div>
           <div class="fin-cell label">累计退货</div>
           <div class="fin-cell value"><span class="red-amount">{{ formatAmount(detail.returnedAmount) }}</span></div>
+          <div class="fin-cell label">剩余待发（钩稽）</div>
+          <div class="fin-cell value">
+            <strong class="drill-value" :title="'点击查看发货单'" @click="openDrill('unshipped')">{{ formatAmount(remainingToShip) }}</strong>
+          </div>
           <div class="fin-cell label">净发货（钩稽）</div>
           <div class="fin-cell value"><strong>{{ formatAmount(netShipment) }}</strong></div>
         </div>
@@ -339,7 +376,13 @@ const itemsTotal = computed(() =>
           <div class="fin-cell label">红冲回款</div>
           <div class="fin-cell value"><span class="red-amount">{{ formatAmount(detail.redReceivedAmount) }}</span></div>
           <div class="fin-cell label">未收余额（钩稽）</div>
-          <div class="fin-cell value"><strong :style="isUnreceivedNegative ? 'color:#f56c6c' : ''">{{ formatAmount(unreceivedBalance) }}</strong></div>
+          <div class="fin-cell value">
+            <strong class="drill-value" :style="isUnreceivedNegative ? 'color:#f56c6c' : ''" title="点击查看应收单" @click="openDrill('unreceived')">{{ formatAmount(unreceivedBalance) }}</strong>
+          </div>
+          <div class="fin-cell label">已收未核销</div>
+          <div class="fin-cell value">
+            <strong class="drill-value" title="点击查看未核销收款单" @click="openDrill('unmatchedReceipt')">{{ formatAmount(unmatchedReceiptAmount) }}</strong>
+          </div>
           <div class="fin-cell label">回款前开票</div>
           <div class="fin-cell value">{{ detail.allowInvoiceBeforeReceipt === false ? '不允许（强制票款勾稽）' : '允许' }}</div>
         </div>
@@ -351,7 +394,9 @@ const itemsTotal = computed(() =>
           <div class="fin-cell label">红字发票</div>
           <div class="fin-cell value"><span class="red-amount">{{ formatAmount(detail.redInvoicedAmount) }}</span></div>
           <div class="fin-cell label">未开票余额（钩稽）</div>
-          <div class="fin-cell value"><strong :style="uninvoicedBalance < 0 ? 'color:#e6a23c' : ''">{{ formatAmount(uninvoicedBalance) }}</strong></div>
+          <div class="fin-cell value">
+            <strong class="drill-value" :style="uninvoicedBalance < 0 ? 'color:#e6a23c' : ''" title="点击查看应收单" @click="openDrill('uninvoiced')">{{ formatAmount(uninvoicedBalance) }}</strong>
+          </div>
           <div class="fin-cell label">—</div>
           <div class="fin-cell value">—</div>
         </div>
@@ -475,6 +520,15 @@ const itemsTotal = computed(() =>
     :items="detail.items || []"
     @created="handleChangeCreated"
   />
+
+  <!-- 业财钩稽「点回单据」下钻抽屉：四个钩稽数一键点回构成单据，再点行看原件 -->
+  <LedgerDrilldownDrawer
+    v-if="detail"
+    v-model:visible="drillVisible"
+    :project-id="detail.id"
+    :project-no="detail.projectNo"
+    :metric="drillMetric"
+  />
 </template>
 
 <style scoped>
@@ -511,6 +565,15 @@ const itemsTotal = computed(() =>
 .over-amount {
   color: #f56c6c;
   font-weight: 600;
+}
+/* 业财钩稽下钻：仅金额本身可点击点回单据清单；label 是口径名称，不可点，避免两处点击误导 */
+.drill-value {
+  cursor: pointer;
+  border-bottom: 1px dashed var(--el-color-primary);
+  transition: color 0.15s ease;
+}
+.drill-value:hover {
+  color: var(--el-color-primary);
 }
 /* 业财口径：固定列宽网格（132px 1fr 132px 1fr）。
    关键：每个区块等宽 → 中间标签列(L2)左边缘恒定 = 面板宽度/2（即面板中线），
