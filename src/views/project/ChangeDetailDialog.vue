@@ -78,7 +78,7 @@ const opLabel = (op: string) => ({ ADD: '新增', MODIFY: '修改', DELETE: '删
 
 <template>
   <el-dialog v-model="visible" :title="dialogTitle()" width="900px" top="8vh">
-    <div v-loading="loading" class="change-detail-scroll">
+    <div v-loading="loading" class="dialog-scroll">
       <template v-if="detail">
         <h4 class="detail-block-title">变更信息</h4>
         <div class="info-grid">
@@ -147,7 +147,31 @@ const opLabel = (op: string) => ({ ADD: '新增', MODIFY: '修改', DELETE: '删
 </template>
 
 <style scoped>
-.change-detail-scroll { max-height: 68vh; overflow-y: auto; padding-right: 4px; }
+/* 内滚容器统一吃 .dialog-scroll（2026-12-09 修双滚动条）：
+   pages.css 的全局兜底给 .el-dialog__body 设了 overflow-y:auto，只对
+   :has(.detail-scroll) / :has(.dialog-scroll) 的弹窗关掉——本组件原来自造
+   .change-detail-scroll 不在白名单里，于是 body 一层 + 本容器一层，两个滚动条并排。
+   改用白名单类后 body 由全局置 hidden，内滚 flex:1 填满，与退货/发货详情同款。
+   限高 + 迷你滚动条：与 ReturnDetailDialog 的 .dialog-scroll 同款，改必须同步维护 */
+.dialog-scroll {
+  max-height: calc(100vh - 280px);
+  overflow-y: auto;
+  padding-right: 4px;
+}
+.dialog-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.dialog-scroll::-webkit-scrollbar-thumb {
+  background: #c0c4cc;
+  border-radius: 3px;
+}
+.dialog-scroll::-webkit-scrollbar-thumb:hover {
+  background: #909399;
+}
+.dialog-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
 .detail-block-title { margin: 14px 0 8px; font-size: 14px; font-weight: 600; }
 .info-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 24px; }
 .info-cell { display: flex; gap: 10px; font-size: 13px; }

@@ -203,7 +203,7 @@ const handleSubmit = async () => {
 
 <template>
   <el-dialog v-model="visible" :title="`发起项目变更 - ${projectName}`" width="1000px" top="6vh">
-    <div class="change-scroll">
+    <div class="dialog-scroll">
       <el-alert
         type="info"
         :closable="false"
@@ -288,7 +288,29 @@ const handleSubmit = async () => {
 </template>
 
 <style scoped>
-.change-scroll { max-height: 66vh; overflow-y: auto; padding-right: 4px; }
+/* 内滚容器统一吃 .dialog-scroll（2026-12-09 修双滚动条）：自造的 .change-scroll 不在
+   pages.css 全局白名单（:has(.detail-scroll) / :has(.dialog-scroll)）里，body 的
+   overflow-y:auto 没被关掉 → 内外两层滚动条。与 ChangeDetailDialog 同款改法。
+   限高 + 迷你滚动条：与 ShipmentCreateDialog 同款，改必须同步维护 */
+.dialog-scroll {
+  max-height: calc(100vh - 280px);
+  overflow-y: auto;
+  padding-right: 4px;
+}
+.dialog-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.dialog-scroll::-webkit-scrollbar-thumb {
+  background: #c0c4cc;
+  border-radius: 3px;
+}
+.dialog-scroll::-webkit-scrollbar-thumb:hover {
+  background: #909399;
+}
+.dialog-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
 .change-tip { margin-bottom: 16px; }
 .change-amount-row { display: flex; gap: 32px; align-items: flex-end; margin-bottom: 18px; flex-wrap: wrap; }
 .amount-cell { display: flex; flex-direction: column; gap: 6px; }
