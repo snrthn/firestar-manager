@@ -17,6 +17,7 @@ import { completeShipmentTask, rejectShipmentTask } from '@/api/shipment'
 import { completeReceiptTask, rejectReceiptTask } from '@/api/receipt'
 import { completeInvoiceTask, rejectInvoiceTask } from '@/api/invoice'
 import { completeChangeTask, rejectChangeTask } from '@/api/change'
+import { completeReturnTask, rejectReturnTask } from '@/api/return'
 import type { ApprovalHistoryVO, TaskInfoVO } from '@/types/approval'
 
 /** 各业务审批流程 key（后端 process_code；待办 enrich 与前端审批动作都按此分发） */
@@ -25,8 +26,10 @@ export const RECEIPT_PROCESS_CODE = 'receipt_approval'
 export const INVOICE_PROCESS_CODE = 'invoice_approval'
 /** 项目变更审批（V220）：独立流程，审批动作走 /change/task/** */
 export const CHANGE_PROCESS_CODE = 'project_change'
+/** 退货三级审批（V67）：主管→财务→经理，审批动作走 /return/task/** */
+export const RETURN_PROCESS_CODE = 'return_approval'
 
-export type ApprovalModule = 'project' | 'shipment' | 'receipt' | 'invoice' | 'change'
+export type ApprovalModule = 'project' | 'shipment' | 'receipt' | 'invoice' | 'change' | 'return'
 
 /** 按流程定义 key 分发到对应业务模块（决定走哪套 API） */
 export function approvalModuleOf(
@@ -41,6 +44,8 @@ export function approvalModuleOf(
       return 'invoice'
     case CHANGE_PROCESS_CODE:
       return 'change'
+    case RETURN_PROCESS_CODE:
+      return 'return'
     default:
       return 'project'
   }
@@ -58,9 +63,18 @@ export const isReceiptTask = (row: TaskInfoVO | ApprovalHistoryVO | null | undef
 export const isInvoiceTask = (row: TaskInfoVO | ApprovalHistoryVO | null | undefined) =>
   row?.processDefinitionKey === INVOICE_PROCESS_CODE
 
-/** 单节点（ROLE）流程：驳回只需填理由，无退回目标节点选择（与立项多节点区分） */
+/** 是否退货审批任务（V67 三级流程，审批动作走 return 模块自己的 API） */
+export const isReturnTask = (row: TaskInfoVO | ApprovalHistoryVO | null | undefined) =>
+  row?.processDefinitionKey === RETURN_PROCESS_CODE
+
+/**
+ * 驳回时无需选退回节点的流程（与「立项多节点可指定退回目标」区分）：
+ * - 单节点 ROLE 流程（发货/回款/发票）本就无退回目标；
+ * - 退货虽是三级，但后端 rejectTask 直接 terminate 实例终结（Rejectable 标志已种，见 ReturnServiceImpl），
+ *   rejectTargets 恒空，强制选节点会卡死。故按同一口径处理：驳回只填理由。
+ */
 export const isSingleNodeTask = (row: TaskInfoVO | ApprovalHistoryVO | null | undefined) =>
-  isShipmentTask(row) || isReceiptTask(row) || isInvoiceTask(row)
+  isShipmentTask(row) || isReceiptTask(row) || isInvoiceTask(row) || isReturnTask(row)
 
 // ===== 模块级单例状态（2026-10-24 虎哥：取消/提交按钮上移弹窗 footer 后，footer 按钮
 // 与内容区表单面板必须读到同一份 action/saving/submit）——同一时刻只有一个审批弹窗
@@ -112,6 +126,7 @@ export function useTaskApproval() {
         else if (mod === 'receipt') await completeReceiptTask(task.taskId, vars)
         else if (mod === 'invoice') await completeInvoiceTask(task.taskId, vars)
         else if (mod === 'change') await completeChangeTask(task.taskId, vars)
+        else if (mod === 'return') await completeReturnTask(task.taskId, vars)
         else await completeTask(task.taskId, vars)
         ElMessage.success('已通过')
       } else {
@@ -119,6 +134,7 @@ export function useTaskApproval() {
         else if (mod === 'receipt') await rejectReceiptTask(task.taskId, comment.value.trim())
         else if (mod === 'invoice') await rejectInvoiceTask(task.taskId, comment.value.trim())
         else if (mod === 'change') await rejectChangeTask(task.taskId, comment.value.trim())
+        else if (mod === 'return') await rejectReturnTask(task.taskId, comment.value.trim())
         else await rejectTask(task.taskId, rejectTarget.value, comment.value.trim())
         ElMessage.success('已驳回')
       }

@@ -1,24 +1,51 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { Check, Close } from '@element-plus/icons-vue'
 // 函数式组件按项目约定 deep-import（顶层入口会把全库拖进首包，见 main.ts 注释）
 import ElMessage from 'element-plus/es/components/message/index.mjs'
-import ElMessageBox from 'element-plus/es/components/message-box/index.mjs'
 import ApprovalTimeline from '@/components/ApprovalTimeline.vue'
+import ApprovalActionForm from '@/components/ApprovalActionForm.vue'
 import EmptyState from '@/components/EmptyState.vue'
-import { completeReturnTask, rejectReturnTask, returnDetail } from '@/api/return'
+import { returnDetail } from '@/api/return'
 import CopyableText from '@/components/CopyableText.vue'
+import { useTaskApproval } from '@/composables/useTaskApproval'
+import type { TaskInfoVO } from '@/types/approval'
 import type { ReturnVO } from '@/types/return'
 
 // 退货详情（V67）：基本信息 + 退货明细 + 三级审批时间线 + 三冲减结果。
-// 审批操作：myPendingTaskId 非空（当前用户在该实例上有待办）才显示通过/驳回按钮。
+// 2026-12-09 解耦（虎哥）：审批动作收归审批中心，本弹窗只做详情展示。
+// 【readonly 模式】审批中心复用本弹窗查看他人退货单时传 true：隐藏全部业务动作。
+// 【审批模式 approvalTask】审批中心「待我审批」点「审批」时传入当前待办任务，
+//   底部动作区换成统一 ApprovalActionForm（与立项/发货/回款/发票/变更同一契约）。
+// 旧实现把「通过/驳回」内嵌在本弹窗 footer、按 myPendingTaskId 显隐，导致自己发起自己审批
+// 且审批中心无法分发（退货任务被当项目打开报 400）。现全部废弃。
 const visible = defineModel<boolean>('visible', { required: true })
-const props = defineProps<{ returnId?: number | null }>()
-const emit = defineEmits<{ refresh: [] }>()
+const props = defineProps<{
+  returnId?: number | null
+  readonly?: boolean
+  /** 传入即进入审批模式（详情 + 底部审批表单） */
+  approvalTask?: TaskInfoVO | null
+}>()
+const emit = defineEmits<{
+  refresh: []
+  /** 审批已处理：带回 ok，父级成功才清空审批态（失败保留可重试） */
+  approved: [ok: boolean]
+}>()
+
+const dialogTitle = () =>
+  props.approvalTask
+    ? `审批 - ${props.approvalTask.bizTitle || props.approvalTask.taskName || '退货单'}`
+    : '退货详情'
+
+const { action, saving, submit } = useTaskApproval()
+const handleApprovalConfirm = async () => {
+  if (!props.approvalTask) return
+  const ok = await submit(props.approvalTask)
+  if (ok) visible.value = false
+  emit('approved', ok)
+}
 
 const detail = ref<ReturnVO | null>(null)
 const loading = ref(false)
-const acting = ref(false)
 
 // 金额格式化（两位小数 + 千分位，全站同约定）
 const formatAmount = (v: number | null | undefined): string => {
@@ -44,60 +71,6 @@ const load = async (id: number) => {
   }
 }
 
-/** 三级审批通过（末节点通过后后端自动执行三冲减链，这里只需提示结果） */
-const onApprove = async () => {
-  const taskId = detail.value?.myPendingTaskId
-  if (!taskId) return
-  try {
-    await ElMessageBox.confirm(
-      '通过后将继续推进审批流程；若为末节点，系统将自动生成红字应收单/红字发票/退款单。',
-      '审批通过',
-      { type: 'warning', confirmButtonText: '确认通过', cancelButtonText: '取消' },
-    )
-  } catch {
-    return
-  }
-  acting.value = true
-  try {
-    await completeReturnTask(taskId)
-    ElMessage.success('已通过')
-    await load(props.returnId!)
-    emit('refresh')
-  } catch (e) {
-    ElMessage.error((e as Error).message)
-  } finally {
-    acting.value = false
-  }
-}
-
-/** 审批驳回（终结实例 + REJECTED + 通知申请人，不执行任何冲减） */
-const onReject = async () => {
-  const taskId = detail.value?.myPendingTaskId
-  if (!taskId) return
-  let comment = ''
-  try {
-    const r = await ElMessageBox.prompt('请填写驳回意见', '审批驳回', {
-      inputType: 'textarea',
-      inputPlaceholder: '驳回原因（必填）',
-      inputValidator: (v: string) => (v && v.trim() ? true : '驳回意见不能为空'),
-    })
-    comment = r.value.trim()
-  } catch {
-    return
-  }
-  acting.value = true
-  try {
-    await rejectReturnTask(taskId, comment)
-    ElMessage.success('已驳回')
-    await load(props.returnId!)
-    emit('refresh')
-  } catch (e) {
-    ElMessage.error((e as Error).message)
-  } finally {
-    acting.value = false
-  }
-}
-
 watch(
   () => visible.value,
   (v) => {
@@ -109,7 +82,7 @@ watch(
 
 <template>
   <!-- 宽度走全站 L 档 1000px；限高滚动与 receipts/invoices 详情弹窗同口径 -->
-  <el-dialog v-model="visible" title="退货详情" width="1000px" top="7vh">
+  <el-dialog v-model="visible" :title="dialogTitle()" width="1000px" top="7vh">
     <div v-loading="loading" class="dialog-scroll">
       <template v-if="detail">
         <el-descriptions :column="3" border size="small" class="head-desc kv-desc">
@@ -170,6 +143,10 @@ watch(
           empty-text="暂无审批记录"
         />
 
+        <!-- 当前审批（审批模式才显示；详情模式只看时间线，不在此处操作） -->
+        <h4 v-if="approvalTask" class="block-title">当前审批</h4>
+        <ApprovalActionForm v-if="approvalTask" :task="approvalTask" />
+
         <!-- 三冲减结果（审批通过并执行后由 ReturnServiceImpl.executeReturn 自动生成） -->
         <template v-if="detail.writeoffDetail">
           <h4 class="block-title">自动冲减结果</h4>
@@ -222,11 +199,15 @@ watch(
     </div>
 
     <template #footer>
-      <el-button @click="visible = false">关闭</el-button>
-      <template v-if="detail?.myPendingTaskId">
-        <el-button type="danger" :icon="Close" :loading="acting" v-has-perm="'return:reject'" @click="onReject">驳回</el-button>
-        <el-button type="primary" :icon="Check" :loading="acting" v-has-perm="'return:approve'" @click="onApprove">通过</el-button>
+      <template v-if="approvalTask">
+        <el-button @click="visible = false">取消</el-button>
+        <el-button
+          :type="action === 'reject' ? 'danger' : 'primary'"
+          :loading="saving"
+          @click="handleApprovalConfirm"
+        >{{ action === 'reject' ? '确定驳回' : '确认通过' }}</el-button>
       </template>
+      <el-button v-else @click="visible = false">关闭</el-button>
     </template>
   </el-dialog>
 </template>

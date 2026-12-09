@@ -12,11 +12,13 @@ import ReceiptDetailDialog from '@/views/receipt/ReceiptDetailDialog.vue'
 import InvoiceDetailDialog from '@/views/invoice/InvoiceDetailDialog.vue'
 // 项目变更审批（V220）：独立详情弹窗，bizKey=变更单 ID
 import ChangeDetailDialog from '@/views/project/ChangeDetailDialog.vue'
+// 退货详情（2026-12-09 解耦）：审批中心复用，与其余模块同契约
+import ReturnDetailDialog from '@/views/return/ReturnDetailDialog.vue'
 import { myTasksPage, myStartedPage, myApprovedHistoryPage } from '@/api/approval'
 import { formatDateTime } from '@/utils/datetime'
 import type { ApprovalHistoryVO, TaskInfoVO } from '@/types/approval'
 import type { ProjectVO } from '@/types/project'
-import { approvalModuleOf, isShipmentTask, isReceiptTask, isInvoiceTask } from '@/composables/useTaskApproval'
+import { approvalModuleOf, isShipmentTask, isReceiptTask, isInvoiceTask, isReturnTask } from '@/composables/useTaskApproval'
 
 const router = useRouter()
 
@@ -216,6 +218,17 @@ const openInvoice = (id: number | null) => {
   invoiceVisible.value = true
 }
 
+// 退货详情：审批人视角，一律 readonly（2026-12-09 解耦：退货审批走本页统一工作台）
+const returnVisible = ref(false)
+const returnId = ref<number | null>(null)
+
+const openReturn = (id: number | null) => {
+  if (id == null) return
+  approvalTask.value = null
+  returnId.value = id
+  returnVisible.value = true
+}
+
 // ===== 「待我审批」操作列合并为单一「审批」入口（2026-10-24 虎哥）=====
 // 点开不是独立小窗，而是「详情弹窗 + 底部审批表单」的合一工作台：
 // 上半看单据内容，底部直接选通过/驳回。审批逻辑在 composables/useTaskApproval，
@@ -236,6 +249,9 @@ const openApproval = (row: TaskInfoVO) => {
   } else if (mod === 'change') {
     changeId.value = Number(row.bizKey)
     changeVisible.value = true
+  } else if (isReturnTask(row)) {
+    returnId.value = Number(row.bizKey)
+    returnVisible.value = true
   } else if (isShipmentTask(row)) {
     shipmentId.value = Number(row.bizKey)
     shipmentVisible.value = true
@@ -448,6 +464,14 @@ onMounted(loadApprovals)
                 @click="openShipment(Number(row.bizKey))"
               >详情</el-button>
               <el-button
+                v-else-if="isReturnTask(row)"
+                link
+                type="primary"
+                size="small"
+                :disabled="!row.bizKey"
+                @click="openReturn(Number(row.bizKey))"
+              >详情</el-button>
+              <el-button
                 v-else
                 link
                 type="primary"
@@ -514,6 +538,14 @@ onMounted(loadApprovals)
       readonly
       @approved="onApproved"
       @updated="onApproved(true)"
+    />
+    <ReturnDetailDialog
+      v-model:visible="returnVisible"
+      :return-id="returnId"
+      :approval-task="approvalTask"
+      readonly
+      @approved="onApproved"
+      @refresh="() => {}"
     />
   </el-card>
 </template>

@@ -199,10 +199,6 @@ onMounted(load)
           <el-tag :type="(row.approvalStatusStyle as any) || 'info'" size="small">
             {{ row.approvalStatusName || row.approvalStatus || '—' }}
           </el-tag>
-          <span v-if="row.approvalStatus === 'APPROVING' && row.currentNodeName"
-                style="margin-left: 4px; font-size: 12px; color: #909399">
-            {{ row.currentNodeName }}
-          </span>
         </template>
       </el-table-column>
       <el-table-column label="执行状态" width="120" align="center">
